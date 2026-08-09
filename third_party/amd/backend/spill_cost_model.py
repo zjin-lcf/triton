@@ -43,9 +43,12 @@ MIN_GAIN = 0.15
 
 # Alternatives to the backend's default scheduler, tried in order when the
 # default configuration spills inside a loop. "iterative-minreg" minimizes
-# register pressure and so is the most likely to fit the requested budget;
-# the ILP strategies usually land between it and the default.
-CANDIDATE_SCHED_STRATEGIES = ("iterative-minreg", "max-ilp", "iterative-ilp")
+# register pressure, which is what a kernel over its register budget needs.
+#
+# "max-ilp" and "iterative-ilp" were evaluated too. Neither won on any kernel
+# that reached the search, and each costs a full extra codegen run, so they are
+# left out; adding a strategy here is all it takes to reconsider.
+CANDIDATE_SCHED_STRATEGIES = ("iterative-minreg", )
 
 _LABEL_RE = re.compile(r"^(\.?[A-Za-z_][\w.$]*):\s*(;.*)?$")
 _BRANCH_RE = re.compile(r"s_(?:cbranch\w*|branch)\s+(\.?[\w.$]+)")

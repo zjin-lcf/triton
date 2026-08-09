@@ -105,6 +105,20 @@ def test_select_best_does_not_search_on_light_spilling():
     assert calls == [], "light spilling measures as noise; searching only costs compile time"
 
 
+def test_search_compiles_once_per_candidate():
+    # Every candidate costs a full codegen run, so keep that count visible: it
+    # is what a kernel passing the gate pays in compile time.
+    default = _asm(occupancy=2, setup_loop=5, hot_loop=950, hot_spills=33)
+    calls = []
+
+    def compile_asm(ir):
+        calls.append(ir)
+        return default
+
+    scm.select_best(IR, "k", compile_asm, default)
+    assert len(calls) == len(scm.CANDIDATE_SCHED_STRATEGIES)
+
+
 def test_select_best_switches_when_a_candidate_is_much_cheaper():
     default = _asm(occupancy=2, setup_loop=5, hot_loop=950, hot_spills=33)
     better = _asm(occupancy=2, setup_loop=5, hot_loop=1010, hot_spills=0)
