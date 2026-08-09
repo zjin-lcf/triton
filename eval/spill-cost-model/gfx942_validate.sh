@@ -18,11 +18,18 @@ AITER="${1:?usage: gfx942_validate.sh <aiter-checkout> [outdir]}"
 OUT="${2:-$PWD/gfx942_results}"
 mkdir -p "$OUT"
 
+# The first four are the benchmarks tied to ROCm/aiter#4137. On gfx942 none of
+# their kernels passes the dominance gate, so they only ever confirm the model is
+# inert; the last two are the kernels `gfx942_sweep.py` found where it does act,
+# and are the ones worth timing. bench_gemm_a8wfp4 exits early here because
+# MXFP4 needs gfx950.
 BENCHES=(
   bench_gemm_a8wfp4.py
   bench_mha.py
   bench_extend_attention.py
   bench_unified_attention.py
+  bench_sparse_attention_dsv4.py
+  bench_moe.py
 )
 
 echo "arch:   $(python -c 'import torch; print(torch.cuda.get_device_properties(0).gcnArchName)' 2>/dev/null || echo unknown)"
@@ -81,3 +88,16 @@ fi
 echo
 echo "=== comparison ==="
 python "$HERE/compare_gfx942.py" "$OUT"
+
+cat <<'EOF'
+
+Note: bench_sparse_attention_dsv4 is autotuned over configs whose top two are
+within 3% of each other, so its end-to-end number moves by up to 15% between
+runs on which config the autotuner lands, with the model disabled as well as
+enabled. If it is flagged above, pin the configs before concluding anything:
+
+  for cm in 0 1; do
+    TRITON_HIP_USE_SPILL_COST_MODEL=$cm TRITON_CACHE_DIR=/tmp/pin_$cm \
+      python gfx942_pin_config.py --num-q 8192 --topk 1024
+  done
+EOF

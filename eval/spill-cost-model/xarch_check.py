@@ -14,7 +14,20 @@ import os
 import runpy
 import sys
 
-ARCHS = ("gfx950", "gfx942")
+ARCHS = tuple(os.environ.get("XARCH_ARCHS", "gfx950,gfx942").split(","))
+
+# JITFunction passes the *fully populated* HIPOptions of the arch it is running
+# on, so replaying that dict against another arch would pin this arch's fp8 and
+# dot-precision settings onto it and compile code neither arch would ever emit.
+# Dropping the fields HIPBackend.parse_options derives from the target lets each
+# arch supply its own, while the launch config the kernel asked for carries over.
+ARCH_DERIVED_OPTIONS = (
+    "arch",
+    "backend_name",
+    "supported_fp8_dtypes",
+    "deprecated_fp8_dot_operand_dtypes",
+    "allowed_dot_input_precisions",
+)
 
 FIELDS = [
     "kernel", "arch", "occupancy", "loop_spills", "loop_slots", "default_cost", "spilling_dominates", "winner",
@@ -72,7 +85,8 @@ def main():
 
     rows = []
     for src, options in captured:
-        options.pop("arch", None)
+        for key in ARCH_DERIVED_OPTIONS:
+            options.pop(key, None)
         for arch in ARCHS:
             decisions.clear()
             row = {"arch": arch, "kernel": getattr(src, "name", "?")}

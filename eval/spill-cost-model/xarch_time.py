@@ -14,8 +14,11 @@ import statistics
 import sys
 import time
 
-ARCHS = ("gfx950", "gfx942")
+ARCHS = tuple(os.environ.get("XARCH_ARCHS", "gfx950,gfx942").split(","))
 REPS = 3
+# An autotuned kernel compiles dozens of configs and timing every one of them
+# three times per arch takes longer than it is worth; cap it when sampling.
+LIMIT = int(os.environ.get("XARCH_TIME_LIMIT", "0"))
 
 
 def main():
@@ -69,7 +72,7 @@ def main():
         return min(best)
 
     print(f"\n{'kernel':<34}{'arch':<9}{'cands':>6}{'off (s)':>10}{'on (s)':>10}{'overhead':>10}")
-    for src, options in captured:
+    for src, options in captured[:LIMIT] if LIMIT else captured:
         options.pop("arch", None)
         for arch in ARCHS:
             off = timed(src, options, arch, False)
