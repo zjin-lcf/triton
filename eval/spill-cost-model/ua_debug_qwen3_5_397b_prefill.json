@@ -1,0 +1,106 @@
+{
+  "selected_path": "2d_triton",
+  "common": {
+    "all_decode": false,
+    "block_m_initial": 16,
+    "block_q_initial": 1,
+    "block_size": 4224,
+    "causal": true,
+    "cu_count": 256,
+    "effective_head_size": 256,
+    "head_size_padded": 256,
+    "k_width": 16,
+    "kv_cache_dtype_mode": "fp8",
+    "max_seqlen_k": 105162,
+    "max_seqlen_q": 8189,
+    "num_2d_prgms": 8196,
+    "num_blocks": 4795,
+    "num_kv_heads": 1,
+    "num_queries_per_kv": 16,
+    "num_query_heads": 16,
+    "num_seqs": 4,
+    "num_tokens": 8192,
+    "original_head_size": 256,
+    "query_dtype_mode": "fp8",
+    "scale_k_width": 4,
+    "shuffled_kv_cache": false,
+    "skip_reduce": false,
+    "sliding_window": 0,
+    "softcap": 0.0,
+    "softmax_scale": 0.0625,
+    "target_num_prgms": 1024,
+    "total_num_q_blocks_initial": 8196,
+    "use_alibi_slopes": false,
+    "use_qq_bias": false,
+    "use_sinks": false,
+    "window_size": [-1, -1]
+  },
+  "tensors": {
+    "alibi_slopes": null,
+    "block_table": {
+      "dtype": "int32",
+      "shape": [4, 63],
+      "stride": [63, 1],
+      "values": [
+        [37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 95, 94, 93, 92, 91, 90, 89, 88, 87, 86, 85, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [81, 100, 99, 98, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [43, 44, 45, 46, 47, 48, 49, 50, 51, 96, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 96, 97, 98, 99, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      ]
+    },
+    "cu_seqlens_q": {
+      "dtype": "int32",
+      "shape": [5],
+      "stride": [1],
+      "values": [0, 1, 2, 3, 8192]
+    },
+    "k": {
+      "dtype": "float8_e4m3fn",
+      "shape": [4795, 4224, 1, 256],
+      "stride": [2162688, 256, 256, 1]
+    },
+    "k_descale": {
+      "dtype": "float32",
+      "shape": [],
+      "stride": [],
+      "values": 1.0
+    },
+    "out": {
+      "dtype": "bfloat16",
+      "shape": [8192, 16, 256],
+      "stride": [4096, 256, 1]
+    },
+    "output_scale": null,
+    "q": {
+      "dtype": "float8_e4m3fn",
+      "shape": [8192, 16, 256],
+      "stride": [4096, 256, 1]
+    },
+    "q_descale": {
+      "dtype": "float32",
+      "shape": [],
+      "stride": [],
+      "values": 1.0
+    },
+    "q_scales": null,
+    "qq_bias": null,
+    "seqused_k": {
+      "dtype": "int32",
+      "shape": [4],
+      "stride": [1],
+      "values": [105162, 19770, 55543, 41443]
+    },
+    "sinks": null,
+    "v": {
+      "dtype": "float8_e4m3fn",
+      "shape": [4795, 4224, 1, 256],
+      "stride": [2162688, 256, 256, 1]
+    },
+    "v_descale": {
+      "dtype": "float32",
+      "shape": [],
+      "stride": [],
+      "values": 1.0
+    }
+  }
+}
