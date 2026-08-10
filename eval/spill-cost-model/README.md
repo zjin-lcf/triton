@@ -5,10 +5,10 @@ Scratch tooling for checking what the change in this branch does on gfx942
 dropped before the pull request is opened.
 
 Everything below was measured on an MI300A (gfx942, 228 CUs), ROCm 7.x, torch
-2.10.0.dev+rocm7.0, against aiter at `868ac1f`. Two Triton builds were used: a
-source build of this branch (3.8.0, LLVM `b010a18d`) and the shipping ROCm
-Triton 3.7.1 wheel with the same three Python files patched in, since 3.7 is
-what aiter's wheels carry.
+2.10.0.dev+rocm7.0, against aiter at `868ac1f`, using a source build of this
+branch (Triton 3.8.0, LLVM `b010a18d`). Numbers from the shipping ROCm Triton
+3.7.1 wheel are reported separately where they differ, because **which kernels
+spill is a property of the LLVM version** and the two do not agree.
 
 ## What this is checking
 
@@ -22,105 +22,135 @@ cheaper.
 
 ## Result
 
-**The model does act on gfx942, and where it acts it is right.** Every kernel it
-changed got faster, by 33-38%.
+**Across all 57 of aiter's Triton benchmarks, the model rewrites kernels in 6 of
+them, and every rewritten kernel it was possible to launch got faster. 34
+kernels timed, zero regressions, median -66%.**
 
-The four benchmarks tied to [ROCm/aiter#4137](https://github.com/ROCm/aiter/issues/4137)
-are not where that happens. On gfx942 none of their kernels passes the dominance
-gate, so the model is inert on them:
+Each row below is one compiled kernel timed against the other compiled variant
+of *itself*, launched with the arguments it was really called with, alternating
+in a single process (`gfx942_variant_ab.py`). `n` is how many distinct compiled
+kernels of that family were measured.
 
-| benchmark | gfx942 kernels scored | pass the gate | codegen changed |
+| benchmark | kernel | config source | n | loop spills | loop slots | model off | model on | median | range |
+|---|---|---|---|---|---|---|---|---|---|
+| `bench_gemm_a16w8_blockscale` | `_gemm_a16w8_blockscale_kernel` | tuned table | 12 | 36-56 | 723-792 | 0.774 ms | 0.248 ms | **-67.0%** | -77.7 to -48.0% |
+| `bench_gemm_a8w8_blockscale` | `_gemm_a8w8_blockscale_kernel` | tuned table | 11 | 18-30 | 478-512 | 0.458 ms | 0.142 ms | **-68.7%** | -77.0 to -63.5% |
+| `bench_mla` | `_mla_decode_fwd_kernel` | tuned table | 1 | 64 | 1530 | 0.288 ms | 0.157 ms | **-45.6%** | — |
+| `bench_sparse_attention_dsv4` | `_sparse_attn_prefill_kernel` | `@triton.autotune` | 6 | 87-201 | 882-2151 | 0.848 ms | 0.545 ms | **-35.7%** | -37.9 to -30.2% |
+| `bench_pa_prefill` | `_fwd_kernel` | tuned table | 2 | 26 | 1096 | 11.049 ms | 8.095 ms | **-26.8%** | -26.8 to -26.7% |
+| `bench_la` | `la_persistent` | tuned table | 2 | 43 | 965 | 0.285 ms | 0.220 ms | **-22.9%** | -23.2 to -22.6% |
+
+Times are medians of 4 alternated trials of 200 reps. 22 of the 34 kernels
+agree to within 5% between trials; the noisiest is 18%, and no kernel's spread
+comes close to explaining its change. `bench_mla` was measured twice from
+independent runs and reported -46.5% and -45.6%.
+
+The remaining 51 benchmarks have no kernel the model rewrites, so their code is
+byte-identical with the model enabled and disabled.
+
+### Whether a win is delivered or latent
+
+Only one of the six is autotuned at run time, and that distinction decides
+whether a win reaches an application:
+
+- **`bench_sparse_attention_dsv4` is latent.** The kernel is `@triton.autotune`d
+  over 43 configs. The configs the model improves are ones the autotuner rejects
+  anyway, and the config it selects does not spill, so the gate declines on it and
+  end-to-end time does not move. Pinning configs (`gfx942_pin_config.py`) shows
+  the autotuner's pick at 9.269 ms with the model off and 9.267 ms with it on.
+- **The other five are delivered.** They are plain `@triton.jit` with the config
+  chosen in Python from aiter's tuned tables (`_get_config(M, N, K)`), so the
+  kernel the model rewrites is the kernel that ships. The two blockscale GEMM
+  families are ordinary FP8 and INT8 quantized GEMMs.
+
+This is also the answer to "why not leave it to the autotuner". An autotuner can
+only rank what the compiler gives it: a config that spills looks slow and gets
+discarded, and nothing reveals that the same config compiled with
+`iterative-minreg` would have been the fastest. Where a library ships a tuned
+table instead, as five of these six do, there is no autotuner in the loop at all.
+And a table is fitted against one compiler — the bug that motivated this change
+is a compiler change with the config held constant, which no table can react to.
+
+### Both gates do work
+
+| benchmark | kernels compiled | pass the dominance gate | codegen changed |
 |---|---|---|---|
-| `bench_mha` | 146 | 0 (max 12 loop spills) | 0 |
-| `bench_unified_attention` | 3 | 0 | 0 |
-| `bench_extend_attention` | 2 | 0 | 0 |
-| `bench_gemm_a8wfp4` | — | — | cannot run on gfx942, MXFP4 is gfx950+ |
-| #4137's own shape | 1 | 0 (0 loop spills, 544 slots) | 0 |
+| `bench_gemm_a16w8_blockscale` | 12 | 12 | 12 |
+| `bench_gemm_a8w8_blockscale` | 12 | 11 | 11 |
+| `bench_pa_prefill` | 3 | 2 | 2 |
+| `bench_mla` | 2 | 1 | 1 |
+| `bench_batched_gemm_a8w8` | 11 | 4 | **0** |
+| `bench_batched_gemm_bf16` | 6 | 0 | 0 |
+| `bench_moe` | 1 | 0 | 0 |
 
-At #4137's shape the kernel measures 23.99 ms with the model off and 23.90 ms
-with it on under the 3.7.1 wheel, and compiles byte-identically. The gate
-declines before any search, so this is guaranteed rather than merely observed.
+`bench_batched_gemm_a8w8` is the clearest case for the second gate: four kernels
+spill 58 values into a 451-slot loop, which clears dominance comfortably (1740
+against 319), and then no candidate clears `MIN_GAIN`, so the assembly is
+returned unchanged. The gate declines rather than churning codegen on a
+prediction inside the model's own error.
 
-Sweeping all 57 of aiter's Triton benchmarks (`gfx942_sweep.py`) is where it
-fires. Of **483 gfx942 kernels, 27 pass the gate and 26 get different codegen**,
-across six benchmarks:
+## Why the measurement is done at the kernel level
 
-| kernel | benchmark | gfx942 kernels scored | pass the gate | codegen changed |
-|---|---|---|---|---|
-| `_sparse_attn_prefill_kernel` | `bench_sparse_attention_dsv4` | 80 | 19 | 6 |
-| `_batched_gemm_a8w8_kernel` 256x256x64 | `bench_batched_gemm_a8w8` | 12 | 4 | 4 |
-| `_batched_gemm_bf16_kernel` 256x256x64 | `bench_batched_gemm_bf16` | 12 | 4 | 4 |
-| `_gemm_a16_w16_kernel` 256x256x64 | `bench_ff_a16w16_fused` | 15 | 4 | 4 |
-| `_gemm_a16_w16_kernel` 256x256x64 | `bench_gemm_a16w16` | 15 | 4 | 4 |
-| `_fused_moe_kernel` 256x256x64 | `bench_moe` | 1 | 1 | 1 |
+An end-to-end op timing cannot attribute a change to this model, because four
+things move at once:
 
-The GEMM kernels all share a shape: a 256x256x64 tile spilling 9-28 values into
-a 160-470 slot loop, which is dense enough for the gate. Unlike the DSV4 kernel
-these are not autotuned at run time — aiter picks the config from a tuned table —
-so the kernel the model rewrites is the one that ships.
+1. **The codegen change** — the only one of interest.
+2. **Which config an autotuner landed on.** On DSV4 the top two configs sit
+   within 3% and the winner flips between runs, moving reported time up to 15%
+   with the model *disabled*. One such run reads as the model being 14% slower.
+3. **Cache reuse.** `TRITON_HIP_USE_SPILL_COST_MODEL` was missing from
+   `CACHE_INVALIDATING_ENV_VARS`, so with a warm shared cache a run with the knob
+   off could be handed kernels compiled with it on. Fixed in this branch; verified
+   by the same kernel now hashing differently under the two settings.
+4. **Specialization reuse.** Every shape in a benchmark runs in one process and
+   Triton compiles one specialization per signature, so later shapes reuse
+   whichever kernel an earlier shape compiled. Which shape a rewritten kernel
+   serves depends on sweep order, which makes a row unattributable in principle.
 
-### The DSV4 sparse MLA prefill kernel
+`gfx942_variant_ab.py` removes all four by construction: it captures the source,
+options and real launch arguments of each rewritten kernel, compiles that kernel
+both ways, and launches both with those arguments in one process. Only the
+scheduling strategy differs.
 
-This kernel is `@triton.autotune`d over 43 valid configs, so an end-to-end
-benchmark number cannot attribute anything: the autotuner's top two configs sit
-within 3% of each other and the winner flips between runs, moving the reported
-time by up to 15% with the model *disabled*. `gfx942_pin_config.py` pins one
-config at a time so the only difference between the two columns is the
-scheduling strategy.
+For reference, aiter's own GEMM benchmarks disagree with themselves by 20-60%
+between repetitions on the shapes of interest, and `--cudagraph` still leaves
+40-90% on small-M shapes — an order of magnitude more than the effects being
+measured.
 
-Q=8192, topk=1024, 128 heads, head_dim 512, median of 3 trials of 50 reps:
+### The replay sweep is for discovery only
 
-| BLOCK_H / BLOCK_K / nkdim / warps / stages | loop spills | model off | model on | |
-|---|---|---|---|---|
-| 64 / 32 / 16 / 8 / 1 — the autotuner's pick | 0 | 9.269 ms | 9.267 ms | unchanged |
-| 64 / 64 / 16 / 8 / 1 | 201 | 53.284 ms | 35.491 ms | -33% |
-| 64 / 16 / 32 / 8 / 1 | 87 | 69.041 ms | 42.814 ms | -38% |
-| 32 / 64 / 16 / 8 / 1 | 184 | 94.890 ms | 59.813 ms | -37% |
-| the other 39 configs | 0-290 | | | within noise |
+`gfx942_sweep.py` finds candidates by replaying captured kernels through a fresh
+compile (`xarch_check.py`). That reconstruction is not always the compile the
+benchmark performs: on `bench_batched_gemm_a8w8` the replay sees 46 spills in a
+594-slot loop and reports four kernels rewritten, where the live compile sees 58
+in 451 and rewrites none. Use the sweep to find candidates and the live tools
+(`gfx942_live_decisions.py`, `gfx942_variant_ab.py`) for any claim.
 
-Q=4096, topk=512 reproduces it: the same three configs change, by -35%, -37%
-and -38%, and the autotuner's pick is again untouched at 2.542 vs 2.541 ms.
+### The affected kernels differ by LLVM version
 
-Two things follow. The model's ranking holds on gfx942 and not only on the
-gfx950 the parameters were fitted against, which is the calibration limitation
-the change lists. And because the configs it improves are the slow ones the
-autotuner would never select, this kernel's delivered performance does not move
-either — the win is real but latent, reachable only if the autotuner's pruning
-were to admit those configs.
+The same aiter commit on the same device, under the two Triton builds:
 
-Note the 39 unchanged configs include some that spill heavily and pass the gate
-without a candidate beating `MIN_GAIN`; those cost an extra codegen run and
-nothing else.
+| kernel | 3.7.1 wheel | 3.8.0 source build |
+|---|---|---|
+| `_gemm_a16_w16_kernel` 256x256x64 | 9 spills in a 202-slot loop, rewritten | no spills, untouched |
+| `_mla_decode_fwd_kernel` | no gate hit | 64 spills in 1530 slots, rewritten |
 
-### The GEMM kernels are still unresolved
-
-No regression was found on them, but no clean win was confirmed either, because
-aiter's GEMM benchmarks cannot resolve an effect this size. With the default
-`do_bench` the shapes of interest disagree with themselves by 20-60% between
-repetitions; `--cudagraph` fixes most of that but small-M shapes still swing 40-90%.
-One shape, `bench_gemm_a16w16` at M=1024 N=1280 K=8192, moved +22.5% with a 4.8%
-spread, which would be the second on-device win if it holds.
-
-It is reported here as unresolved rather than as a result. Attributing a row of
-those sweeps to a kernel is unsound: every shape runs in one process, Triton
-compiles one specialization per signature and later shapes reuse whichever one an
-earlier shape compiled, so which shape a rewritten kernel actually serves depends
-on sweep order. `gfx942_gemm_ab.py` calls the op directly at a fixed shape and is
-stable to 0.1%, but at the shapes tried it compiles a specialization the model
-never touches, so it does not settle the question either. Settling it needs the
-two compiled variants of one kernel timed against each other in a single process.
+This is the same version sensitivity the change is motivated by, seen from the
+inside: on gfx950 the aiter `unified_attention` kernel spills 87 values under the
+LLVM the 3.7 wheels carry where it spilled 5 under 3.6. It is an argument for
+deciding at compile time from the generated assembly rather than from a table,
+and a reason not to read a kernel list from one build as fixed.
 
 ## Expected result, and what would falsify it
 
 A kernel whose codegen the model changes should get faster or stay level. One
-that gets slower is the interesting outcome: it would mean the ranking that was
-fitted on gfx950 does not transfer, and the model should then be scoped to the
-targets it was calibrated on.
+that gets slower is the interesting outcome: it would mean the ranking fitted on
+gfx950 does not transfer, and the model should then be scoped to the targets it
+was calibrated on. Over 34 kernels on gfx942, none did.
 
 Do not read an end-to-end regression on an autotuned kernel as that
-counter-example without pinning configs first. `bench_sparse_attention_dsv4`
-reports the model 14% slower on some runs and level on others, purely from which
-config the autotuner lands on; pinning shows every config it touched got faster.
+counter-example. `bench_sparse_attention_dsv4` reports the model 14% slower on
+some runs and level on others, purely from which config the autotuner lands on.
 
 ## Setup
 
@@ -145,73 +175,54 @@ git clone https://github.com/ROCm/aiter.git aiter-src
 cd aiter-src && git checkout v0.1.16.post2   # the tag matching the installed aiter
 ```
 
-`matplotlib`, `pandas` and `pytest` are needed by aiter's benchmark harness
-rather than by Triton.
+`matplotlib` and `pandas` are needed by aiter's benchmark harness rather than by
+Triton.
 
 ## Running
 
+The whole suite, sharded across the GPUs on the node. Each shard runs its
+benchmarks, finds the kernels the model rewrites on the live compile path, and
+times both variants of each:
+
 ```bash
 cd triton/eval/spill-cost-model
-./gfx942_validate.sh /path/to/aiter-src ./gfx942_results
-```
-
-Each benchmark runs with the model disabled and enabled, twice, in reversed
-order so thermal drift shows up as disagreement between repetitions rather than
-as a fake win. Every run gets its own Triton cache so no compile is reused
-across configurations. Expect roughly 30-60 minutes depending on the node.
-
-Then pin configs for any kernel the decisions section reports as changed:
-
-```bash
-for cm in 0 1; do
-  TRITON_HIP_USE_SPILL_COST_MODEL=$cm TRITON_CACHE_DIR=/tmp/pin_$cm \
-    python gfx942_pin_config.py --num-q 8192 --topk 1024
+for s in 0 1 2 3; do
+  AB_GPU=$s python gfx942_ab_sweep.py /path/to/aiter-src ./ab_out $s 4 &
 done
 ```
 
-## Reading the output
-
-Three sections per run:
-
-1. **decisions** — per kernel, the hot loop's spill count and issue slots,
-   whether spilling dominated, and whether codegen actually changed. Needs no
-   GPU, so it is the cheapest signal that anything differs.
-2. **timed A/B** — the benchmark tables.
-3. **comparison** — per shape, the mean of both repetitions with the model off
-   and on, the change, and the spread within a configuration. A shape is flagged
-   only when it moves by more than three times that spread, so noise is not
-   reported as a result.
-
-The last line is a verdict per benchmark. Treat a flagged autotuned kernel as a
-question, not an answer, and follow it with `gfx942_pin_config.py`.
+Expect 30-60 minutes per shard. `bench_la` hangs on some nodes and is killed at
+`AB_TIMEOUT`. Then aggregate `ab_out/ab_*.txt`; a row with a negative change and
+a spread well under it is a win on that kernel.
 
 ## Individual tools
 
-Each runs standalone if the full sweep is more than needed:
-
 ```bash
-# Per-kernel decisions for any script. XARCH_ARCHS defaults to both arches.
+# Both variants of every rewritten kernel in one benchmark, timed.
+python gfx942_variant_ab.py /path/to/bench_gemm_a8w8_blockscale.py
+
+# What the model decided for every kernel a benchmark actually compiles.
+python gfx942_live_decisions.py /path/to/bench_batched_gemm_a8w8.py
+
+# Candidate discovery across the suite. Replay-based: confirm hits with the tools above.
+python gfx942_sweep.py /path/to/aiter-src ./sweep_out
+
+# Per-kernel decisions for any script, and for other targets. Replay-based.
 TRITON_ALWAYS_COMPILE=1 python xarch_check.py out.csv <script.py> [args...]
 
 # Compile-time overhead of the search, per arch.
 TRITON_ALWAYS_COMPILE=1 python xarch_time.py <script.py> [args...]
 
-# Hunt for a kernel that passes the gate across all of aiter's benchmarks.
-python gfx942_sweep.py /path/to/aiter-src ./sweep_out
-
-# One config at a time, so the autotuner cannot confound the comparison.
+# One autotuner config at a time, for an autotuned kernel.
 python gfx942_pin_config.py --num-q 8192 --topk 1024
-
-# One GEMM shape per process, which aiter's own GEMM benchmark is too noisy for.
-python gfx942_gemm_ab.py
 
 # Just the #4137 shape.
 TRITON_HIP_USE_SPILL_COST_MODEL=1 python repro_aiter_unified_attention_perf.py \
     --ua-debug-json ua_debug_qwen3_5_397b_prefill.json
 ```
 
-`TRITON_ALWAYS_COMPILE=1` is needed for these so the on-disk cache does not hand
-back a kernel compiled under the other configuration.
+`TRITON_ALWAYS_COMPILE=1` is needed for the replay tools so the on-disk cache
+does not hand back a kernel compiled under the other configuration.
 
 ### Why the cross-arch numbers cannot be trusted
 
@@ -223,10 +234,10 @@ target pinned the source arch's fp8 and dot-precision settings onto it, so the
 `HIPBackend.parse_options` derives from the target are now dropped before the
 replay.
 
-That is not enough to make this kernel's cross-arch rows meaningful, though: at
-#4137's shape aiter feeds gfx942 the `fp8e4b8` UZ variant, which gfx950 does not
-support and Triton upcasts to fp16 with a warning. The dtype is chosen above
-Triton, so no amount of option fixing recovers it.
+That is not enough to make cross-arch rows meaningful, though: at #4137's shape
+aiter feeds gfx942 the `fp8e4b8` UZ variant, which gfx950 does not support and
+Triton upcasts to fp16 with a warning. The dtype is chosen above Triton, so no
+amount of option fixing recovers it.
 
 Concretely, this is where the earlier claim that gfx942 spills 96 values in a
 16469-slot loop came from — a gfx950 option set compiled for gfx942 on a gfx950
@@ -239,6 +250,8 @@ same-arch rows mean anything; use another machine, not another target.
 |---|---|---|
 | `TRITON_HIP_USE_SPILL_COST_MODEL` | 1 | enable the model; 0 restores current behaviour exactly |
 | `TRITON_HIP_DUMP_SPILL_COST_MODEL` | 0 | print the cost of the default and each candidate |
+| `AB_GPU` / `AB_TRIALS` / `AB_REPS` / `AB_WARMUP` | 0 / 4 / 200 / 50 | timing setup for the A/B tools |
+| `AB_TIMEOUT` | 1500 | per-benchmark timeout in `gfx942_ab_sweep.py` |
 | `XARCH_ARCHS` | `gfx950,gfx942` | which targets the replay tools compile for |
 | `XARCH_TIME_LIMIT` | 0 | cap how many captured kernels `xarch_time.py` times |
 | `SWEEP_TIMEOUT` | 1200 | per-benchmark timeout in `gfx942_sweep.py` |
@@ -253,3 +266,7 @@ natively on gfx942 with three repetitions, taking the minimum:
 |---|---|
 | does not pass the gate (19 of 24 sampled DSV4 configs, and #4137's kernel) | -3% to +3%, i.e. the assembly scan is free |
 | passes the gate and searches (5 of 24 sampled DSV4 configs) | +21% to +32% |
+
+The cost lands worst on a run-time autotuned kernel, which pays it per searching
+config for a benefit that may be latent, as DSV4 shows. Triton's compiler has no
+way to know it is being called from inside an autotuner.
