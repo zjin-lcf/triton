@@ -216,6 +216,11 @@ TRITON_ALWAYS_COMPILE=1 python xarch_time.py <script.py> [args...]
 # One autotuner config at a time, for an autotuned kernel.
 python gfx942_pin_config.py --num-q 8192 --topk 1024
 
+# End-to-end A/B over the four benchmarks tied to ROCm/aiter#4137, each
+# configuration run twice in reversed order with its own cache, compared by
+# compare_gfx942.py. Read it as a sanity check, not as attribution: see above.
+./gfx942_validate.sh /path/to/aiter-src ./gfx942_results
+
 # Just the #4137 shape.
 TRITON_HIP_USE_SPILL_COST_MODEL=1 python repro_aiter_unified_attention_perf.py \
     --ua-debug-json ua_debug_qwen3_5_397b_prefill.json
