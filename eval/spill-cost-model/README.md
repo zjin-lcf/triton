@@ -77,11 +77,15 @@ is a compiler change with the config held constant, which no table can react to.
 |---|---|---|---|
 | `bench_gemm_a16w8_blockscale` | 12 | 12 | 12 |
 | `bench_gemm_a8w8_blockscale` | 12 | 11 | 11 |
+| `bench_sparse_attention_dsv4` | 80 | 19 | 6 |
 | `bench_pa_prefill` | 3 | 2 | 2 |
 | `bench_mla` | 2 | 1 | 1 |
 | `bench_batched_gemm_a8w8` | 11 | 4 | **0** |
 | `bench_batched_gemm_bf16` | 6 | 0 | 0 |
 | `bench_moe` | 1 | 0 | 0 |
+
+`MIN_GAIN` declines far more often than it accepts: 13 of DSV4's 19 gate-passing
+kernels and all 4 of `batched_gemm_a8w8`'s keep the default assembly.
 
 `bench_batched_gemm_a8w8` is the clearest case for the second gate: four kernels
 spill 58 values into a 451-slot loop, which clears dominance comfortably (1740
